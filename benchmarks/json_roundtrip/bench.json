@@ -1,0 +1,12 @@
+{
+  "category": "stdlib",
+  "description": "Encode and decode JSON with the bundled library",
+  "n": {
+    "test": 5,
+    "small": 50,
+    "default": 2000
+  },
+  "skip": {
+    "lua": "Lua has no bundled JSON library"
+  }
+}

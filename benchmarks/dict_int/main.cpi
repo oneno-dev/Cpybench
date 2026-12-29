@@ -1,0 +1,25 @@
+import sys
+
+N = int(sys.argv[1])
+
+def run(n):
+    d = {}
+    for i in range(n):
+        k = i * 7919 % 10007
+        d[k] = d.get(k, 0) + i
+    hits = 0
+    for i in range(n):
+        if i % 20011 in d:
+            hits += 1
+    keys = list(d)
+    for k in keys:
+        if k % 2 == 0:
+            del d[k]
+    total = 0
+    for k in d:
+        total = (total + d[k]) % 1000000007
+    return len(keys), hits, len(d), total
+
+
+a, b, c, t = run(N)
+print(a, b, c, t)

@@ -1,0 +1,9 @@
+{
+  "category": "arrays",
+  "description": "Fannkuch-redux: reverse slices of a small array",
+  "n": {
+    "test": 6,
+    "small": 7,
+    "default": 9
+  }
+}

@@ -1,0 +1,51 @@
+"""Regression check between two results files (for example two Cpy2 releases)."""
+from cb.report import FAILED, md_table, ok_summary
+from cb import stats
+
+
+def compare(old, new, lang_id, threshold, new_id=None):
+    """Return (report_text, regressions).
+
+    A benchmark regresses when its median time grew by more than threshold percent
+    AND the two 95% confidence intervals do not overlap, or when it used to run
+    correctly and now fails.
+    """
+    new_id = new_id or lang_id
+    label = lang_id if new_id == lang_id else f"{lang_id} → {new_id}"
+    if old["profile"] != new["profile"]:
+        raise ValueError(f"profiles differ: {old['profile']} and {new['profile']}")
+    before = {b["name"]: b for b in old["benchmarks"]}
+    rows = []
+    regressions = []
+    changes = []
+    for bench in new["benchmarks"]:
+        prev = before.get(bench["name"])
+        if prev is None or prev["n"] != bench["n"]:
+            continue
+        a = ok_summary(prev, lang_id)
+        if a is None:
+            continue
+        b = ok_summary(bench, new_id)
+        if b is None:
+            entry = bench["results"].get(new_id)
+            if entry is not None and entry["status"] in FAILED:
+                regressions.append(bench["name"])
+                rows.append([bench["name"], f"{a['wall_ms']:.1f}", entry["status"].upper(), "—", "BROKEN"])
+            continue
+        delta = (b["wall_ms"] / a["wall_ms"] - 1) * 100
+        changes.append(b["wall_ms"] / a["wall_ms"])
+        verdict = "~"
+        if delta > threshold and b["wall_ci95_ms"][0] > a["wall_ci95_ms"][1]:
+            verdict = "SLOWER"
+            regressions.append(bench["name"])
+        elif delta < -threshold and b["wall_ci95_ms"][1] < a["wall_ci95_ms"][0]:
+            verdict = "faster"
+        rows.append([bench["name"], f"{a['wall_ms']:.1f}", f"{b['wall_ms']:.1f}", f"{delta:+.1f}%", verdict])
+    if not rows:
+        raise ValueError(f"no comparable benchmark for language '{lang_id}'")
+    text = [f"# Comparing {label}: threshold {threshold}%", "",
+            md_table(["Benchmark", "Old ms", "New ms", "Change", "Verdict"], rows), ""]
+    if changes:
+        text.append(f"Geometric mean new/old: {stats.geomean(changes):.3f}")
+    text.append(f"Regressions: {len(regressions)}")
+    return "\n".join(text) + "\n", regressions

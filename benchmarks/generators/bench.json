@@ -1,0 +1,13 @@
+{
+  "category": "functional",
+  "description": "Generator pipeline: yield through three stages",
+  "n": {
+    "test": 100,
+    "small": 3000,
+    "default": 2000000
+  },
+  "skip": {
+    "duktape": "ES5.1 has no generators",
+    "pl": "Perl has no built-in generators"
+  }
+}

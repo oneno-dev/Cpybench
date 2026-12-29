@@ -1,0 +1,9 @@
+{
+  "category": "algorithms",
+  "description": "Dijkstra on an n×n grid with a hand-written heap",
+  "n": {
+    "test": 8,
+    "small": 25,
+    "default": 320
+  }
+}

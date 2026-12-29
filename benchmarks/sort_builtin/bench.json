@@ -1,0 +1,9 @@
+{
+  "category": "arrays",
+  "description": "The runtime's built-in sort",
+  "n": {
+    "test": 200,
+    "small": 2000,
+    "default": 500000
+  }
+}

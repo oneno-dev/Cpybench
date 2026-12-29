@@ -1,0 +1,9 @@
+{
+  "category": "strings",
+  "description": "Build strings by concatenation and join a list",
+  "n": {
+    "test": 200,
+    "small": 5000,
+    "default": 600000
+  }
+}

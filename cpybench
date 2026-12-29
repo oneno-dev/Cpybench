@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Entry point: runs the harness with the Cpy2 interpreter.
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+interp=${CPYBENCH_HOST:-$here/third_party/cpy2/bin/cpy2}
+if [ ! -x "$interp" ]; then
+    echo "cpybench: $interp is missing; run 'make' first" >&2
+    exit 2
+fi
+exec "$interp" "$here/harness/cpybench.cpi" "$@"

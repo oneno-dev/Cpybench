@@ -1,0 +1,9 @@
+{
+  "category": "stdlib",
+  "description": "Match a pattern with capture groups over many lines",
+  "n": {
+    "test": 50,
+    "small": 1000,
+    "default": 40000
+  }
+}

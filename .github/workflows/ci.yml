@@ -1,0 +1,26 @@
+name: check
+on: [push, pull_request]
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install language runtimes
+        run: sudo apt-get update && sudo apt-get install -y ruby perl php-cli lua5.4 mawk
+      - name: Build
+        run: make CC=${{ matrix.cc }}
+      - name: Tests and output verification
+        run: make check CC=${{ matrix.cc }} && ./cpybench verify --profile small
+      - name: Short benchmark
+        run: ./cpybench run --profile small --runs 3 --out results/ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report-${{ matrix.cc }}
+          path: results/ci

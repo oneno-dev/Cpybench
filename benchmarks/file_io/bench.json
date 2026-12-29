@@ -1,0 +1,12 @@
+{
+  "category": "io",
+  "description": "Write a file line by line, read it back and add it up",
+  "n": {
+    "test": 100,
+    "small": 3000,
+    "default": 200000
+  },
+  "skip": {
+    "duktape": "Duktape has no file API"
+  }
+}

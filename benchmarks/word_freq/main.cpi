@@ -1,0 +1,25 @@
+import sys
+
+N = int(sys.argv[1])
+
+def run(n):
+    x = 1
+    words = []
+    for i in range(n):
+        x = x * 48271 % 2147483647
+        words.append("w" + str(x % 1000))
+    text = " ".join(words)
+    freq = {}
+    for w in text.split(" "):
+        freq[w] = freq.get(w, 0) + 1
+    best = ""
+    top = 0
+    for w, c in freq.items():
+        if c > top or (c == top and w < best):
+            best = w
+            top = c
+    return len(text), len(freq), best, top
+
+
+a, b, c, d = run(N)
+print(a, b, c, d)

@@ -1,0 +1,28 @@
+import sys
+
+N = int(sys.argv[1])
+
+class Odd(Exception):
+    def __init__(self, value):
+        self.value = value
+
+
+def check(i):
+    if i % 3 == 0:
+        raise Odd(i)
+    return i
+
+
+def run(n):
+    ok = 0
+    bad = 0
+    for i in range(n):
+        try:
+            ok += check(i)
+        except Odd as e:
+            bad += e.value
+    return ok, bad
+
+
+a, b = run(N)
+print(a, b)

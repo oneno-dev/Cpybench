@@ -1,0 +1,223 @@
+"""Turning a results file into Markdown, CSV or a self-contained HTML page."""
+from cb import stats
+
+FAILED = ("mismatch", "error", "timeout")
+
+
+def ok_summary(bench, lang_id):
+    entry = bench["results"].get(lang_id)
+    if entry is None or entry["status"] != "ok":
+        return None
+    return entry["summary"]
+
+
+def ratios(data, lang_id, field="wall_ms", category=None):
+    """value(lang) / value(baseline) for each benchmark both completed."""
+    base = data["baseline"]
+    out = []
+    for bench in data["benchmarks"]:
+        if category is not None and bench["category"] != category:
+            continue
+        a = ok_summary(bench, lang_id)
+        b = ok_summary(bench, base)
+        if a is not None and b is not None and a[field] > 0 and b[field] > 0:
+            out.append(a[field] / b[field])
+    return out
+
+
+def measured_languages(data):
+    """Languages that completed at least one benchmark, in configuration order."""
+    return [l for l in data["languages"]
+            if any(ok_summary(b, l["id"]) is not None for b in data["benchmarks"])]
+
+
+def categories(data):
+    return sorted({b["category"] for b in data["benchmarks"]})
+
+
+def problems(data):
+    out = []
+    for bench in data["benchmarks"]:
+        for lid, entry in bench["results"].items():
+            if entry["status"] in FAILED:
+                out.append((bench["name"], lid, entry["status"], entry["detail"]))
+    return out
+
+
+def fmt_ratio(values):
+    if not values:
+        return "-"
+    return f"{stats.geomean(values):.2f}×"
+
+
+def overall_rows(data):
+    rows = []
+    for lang in measured_languages(data):
+        lid = lang["id"]
+        times = ratios(data, lid)
+        rows.append({
+            "id": lid, "name": lang["name"], "version": lang.get("version", ""),
+            "time": stats.geomean(times) if times else None,
+            "memory": fmt_ratio(ratios(data, lid, "rss_mb")),
+            "cpu": fmt_ratio(ratios(data, lid, "cpu_ms")),
+            "count": len(times),
+        })
+    rows.sort(key=lambda r: (r["time"] is None, r["time"] or 0))
+    return rows
+
+
+def cell(bench, lang_id, field):
+    entry = bench["results"].get(lang_id)
+    if entry is None:
+        return "-"
+    if entry["status"] == "ok":
+        value = entry["summary"][field]
+        return f"{value:.1f}"
+    if entry["status"] in FAILED:
+        return entry["status"].upper()
+    return "-"
+
+
+def md_table(header, rows):
+    lines = ["| " + " | ".join(header) + " |",
+             "| " + " | ".join(["---"] + ["---:"] * (len(header) - 1)) + " |"]
+    for row in rows:
+        lines.append("| " + " | ".join(str(c).replace("|", "\\|") for c in row) + " |")
+    return "\n".join(lines)
+
+
+def markdown(data):
+    env = data["environment"]
+    base = data["baseline"]
+    langs = measured_languages(data)
+    ids = [l["id"] for l in langs]
+    out = [
+        "# cpybench report",
+        "",
+        f"- Created: {data['created']}",
+        f"- Machine: {env['cpu_model']}, {env['cpus']} CPU, {env['memory_gb']} GB, {env['os']} {env['arch']}",
+        f"- Profile: `{data['profile']}`, {data['runs']} timed runs, {data['warmup']} warmup, timeout {data['timeout']} s",
+        "",
+        f"Ratios are relative to {base}: above 1 is slower (or uses more) than {base}, below 1 is faster.",
+        "",
+        "## Overall (geometric mean)",
+        "",
+        md_table(["Language", "Time", "CPU", "Peak memory", "Benchmarks", "Version"],
+                 [[r["name"], fmt_ratio(ratios(data, r["id"])), r["cpu"], r["memory"], r["count"], r["version"]]
+                  for r in overall_rows(data)]),
+        "",
+        "Each row only counts benchmarks that both that language and the baseline got right, so take care when",
+        "comparing two rows with different benchmark counts.",
+        "",
+        "## By category (time)",
+        "",
+        md_table(["Category"] + ids, [[c] + [fmt_ratio(ratios(data, i, category=c)) for i in ids]
+                                  for c in categories(data)]),
+    ]
+    for title, field in (("Wall time, median (ms)", "wall_ms"), ("Peak memory, median (MB)", "rss_mb")):
+        out += ["", "## " + title, "",
+                md_table(["Benchmark (n)"] + ids,
+                         [[f"{b['name']} ({b['n']})"] + [cell(b, i, field) for i in ids]
+                          for b in data["benchmarks"]])]
+
+    out += ["", "## How steady the baseline was", "",
+            md_table(["Benchmark", "Median ms", "95% CI", "Std dev ms"],
+                     [[b["name"], f"{s['wall_ms']:.1f}", f"{s['wall_ci95_ms'][0]:.1f} – {s['wall_ci95_ms'][1]:.1f}",
+                       f"{s['wall_stdev_ms']:.1f}"]
+                      for b in data["benchmarks"] for s in [ok_summary(b, base)] if s is not None])]
+
+    missing = [l for l in data["languages"] if not l["available"]]
+    if missing:
+        out += ["", "## Runtimes missing on this machine", ""]
+        out += [f"- {l['name']}: {l['reason']}" for l in missing]
+
+    bad = problems(data)
+    out += ["", "## Failures", ""]
+    if bad:
+        out.append(md_table(["Benchmark", "Language", "Status", "Detail"], bad))
+    else:
+        out.append("None: every run printed the expected output.")
+    return "\n".join(out) + "\n"
+
+
+def csv_field(value):
+    text = "" if value is None else str(value)
+    if any(c in text for c in ",\"\n"):
+        text = '"' + text.replace('"', '""') + '"'
+    return text
+
+
+def csv(data):
+    head = ["benchmark", "category", "n", "language", "status", "runs", "wall_ms", "wall_min_ms",
+            "wall_stdev_ms", "cpu_ms", "rss_mb"]
+    lines = [",".join(head)]
+    for bench in data["benchmarks"]:
+        for lid, entry in bench["results"].items():
+            s = entry.get("summary", {}) if entry["status"] == "ok" else {}
+            row = [bench["name"], bench["category"], bench["n"], lid, entry["status"]]
+            row += [s.get(k) for k in head[5:]]
+            lines.append(",".join(csv_field(v) for v in row))
+    return "\n".join(lines) + "\n"
+
+
+def esc(text):
+    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+CSS = """
+:root{--bg:#fff;--fg:#1c2330;--mut:#667085;--line:#e4e7ec;--bar:#3572a5;--base:#e0a100;--bad:#c0362c}
+@media(prefers-color-scheme:dark){:root{--bg:#12151c;--fg:#e8ebf0;--mut:#98a2b3;--line:#2b303b;--bar:#6aa9e0;--base:#ffcc33;--bad:#ff7b72}}
+body{background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;max-width:960px;margin:0 auto;padding:24px 16px}
+h2{margin-top:2em;font-size:1.15rem}p,.mut{color:var(--mut)}
+.row{display:grid;grid-template-columns:11em 1fr 9em;gap:8px;align-items:center;margin:3px 0}
+.track{background:var(--line);border-radius:3px}.bar{height:12px;border-radius:3px;background:var(--bar);min-width:2px}
+.base .bar{background:var(--base)}.base{font-weight:600}.val{text-align:right;font-variant-numeric:tabular-nums}
+.bad{color:var(--bad)}
+"""
+
+
+def bars(items, base):
+    """items: (id, label, value, text). Bar length is linear in value."""
+    if not items:
+        return "<p>No data.</p>"
+    top = max(v for _, _, v, _ in items)
+    out = []
+    for lid, label, value, text in items:
+        width = 100.0 * value / top if top > 0 else 0
+        cls = "row base" if lid == base else "row"
+        out.append(f'<div class="{cls}"><span>{esc(label)}</span><span class="track">'
+                   f'<div class="bar" style="width:{width:.2f}%"></div></span><span class="val">{esc(text)}</span></div>')
+    return "\n".join(out)
+
+
+def html(data):
+    env = data["environment"]
+    base = data["baseline"]
+    langs = measured_languages(data)
+    out = ['<!doctype html><html lang="en"><head><meta charset="utf-8">',
+           '<meta name="viewport" content="width=device-width,initial-scale=1">',
+           "<title>cpybench report</title><style>" + CSS + "</style></head><body>",
+           "<h1>cpybench</h1>",
+           f"<p>{esc(data['created'])} · {esc(env['cpu_model'])} · {env['cpus']} CPU · profile {esc(data['profile'])}, "
+           f"{data['runs']} timed runs. Shorter bars are better; the yellow row is {esc(base)}.</p>",
+           "<h2>Time relative to " + esc(base) + " (geometric mean)</h2>"]
+    out.append(bars([(r["id"], r["name"], r["time"], f"{r['time']:.2f}× · {r['count']} benchmarks")
+                     for r in overall_rows(data) if r["time"] is not None], base))
+    for bench in data["benchmarks"]:
+        out.append(f"<h2>{esc(bench['name'])} <span class='mut'>n={bench['n']} · {esc(bench['category'])}</span></h2>")
+        out.append(f"<p>{esc(bench['description'])}</p>")
+        items = []
+        for lang in langs:
+            s = ok_summary(bench, lang["id"])
+            if s is not None:
+                items.append((lang["id"], lang["name"], s["wall_ms"], f"{s['wall_ms']:.1f} ms"))
+        items.sort(key=lambda t: t[2])
+        out.append(bars(items, base))
+        for lid, entry in bench["results"].items():
+            if entry["status"] in FAILED:
+                out.append(f"<p class='bad'>{esc(lid)}: {esc(entry['status'])} - {esc(entry['detail'])}</p>")
+    out.append("</body></html>")
+    return "\n".join(out) + "\n"
+
+
+FORMATS = {"md": markdown, "csv": csv, "html": html}

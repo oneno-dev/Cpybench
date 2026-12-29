@@ -1,0 +1,9 @@
+{
+  "category": "float",
+  "description": "Spectral norm: many small floating point calls",
+  "n": {
+    "test": 20,
+    "small": 50,
+    "default": 250
+  }
+}

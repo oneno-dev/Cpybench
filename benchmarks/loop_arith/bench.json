@@ -1,0 +1,9 @@
+{
+  "category": "loops",
+  "description": "Loop with integer arithmetic",
+  "n": {
+    "test": 1000,
+    "small": 50000,
+    "default": 3000000
+  }
+}

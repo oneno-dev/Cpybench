@@ -1,0 +1,74 @@
+"""Small statistics toolkit (Cpy2 has no statistics module yet)."""
+import math
+import random
+
+
+def median(values):
+    if not values:
+        raise ValueError("median of no values")
+    s = sorted(values)
+    n = len(s)
+    mid = n // 2
+    if n % 2:
+        return s[mid]
+    return (s[mid - 1] + s[mid]) / 2
+
+
+def mean(values):
+    if not values:
+        raise ValueError("mean of no values")
+    return sum(values) / len(values)
+
+
+def stdev(values):
+    """Sample standard deviation; 0.0 for fewer than two values."""
+    if len(values) < 2:
+        return 0.0
+    m = mean(values)
+    return math.sqrt(sum((v - m) * (v - m) for v in values) / (len(values) - 1))
+
+
+def mad(values):
+    """Median absolute deviation."""
+    m = median(values)
+    return median([abs(v - m) for v in values])
+
+
+def bootstrap_ci(values, confidence=0.95, resamples=500, seed=1):
+    """Percentile bootstrap confidence interval of the median. Deterministic."""
+    n = len(values)
+    if n < 2:
+        return (values[0], values[0])
+    rng = random.Random(seed)
+    meds = []
+    for _ in range(resamples):
+        meds.append(median([values[rng.randrange(n)] for _ in range(n)]))
+    meds.sort()
+    tail = (1.0 - confidence) / 2
+    lo = meds[int(tail * (resamples - 1))]
+    hi = meds[int((1.0 - tail) * (resamples - 1) + 0.5)]
+    return (lo, hi)
+
+
+def geomean(values):
+    if not values:
+        raise ValueError("geomean of no values")
+    if any(v <= 0 for v in values):
+        raise ValueError("geomean needs positive values")
+    return math.exp(sum(math.log(v) for v in values) / len(values))
+
+
+def summarize(samples):
+    """Reduce raw samples (dicts from the measure helper) to the reported figures."""
+    wall = [s["wall_ns"] / 1e6 for s in samples]
+    cpu = [(s["user_us"] + s["sys_us"]) / 1e3 for s in samples]
+    rss = [s["maxrss_kb"] / 1024 for s in samples]
+    lo, hi = bootstrap_ci(wall)
+    return {
+        "runs": len(samples),
+        "wall_ms": median(wall), "wall_min_ms": min(wall), "wall_max_ms": max(wall),
+        "wall_mean_ms": mean(wall), "wall_stdev_ms": stdev(wall), "wall_mad_ms": mad(wall),
+        "wall_ci95_ms": [lo, hi],
+        "cpu_ms": median(cpu),
+        "rss_mb": median(rss),
+    }

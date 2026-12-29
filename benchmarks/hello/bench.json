@@ -1,0 +1,9 @@
+{
+  "category": "startup",
+  "description": "Start the interpreter and print one line",
+  "n": {
+    "test": 1,
+    "small": 1,
+    "default": 1
+  }
+}

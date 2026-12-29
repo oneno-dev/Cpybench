@@ -1,0 +1,9 @@
+{
+  "category": "errors",
+  "description": "Throw and catch exceptions often",
+  "n": {
+    "test": 100,
+    "small": 3000,
+    "default": 300000
+  }
+}

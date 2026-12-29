@@ -1,0 +1,6 @@
+n= 10000 ascii          index loop       1.4 ms   json.loads      17.3 ms
+n= 10000 one non-ascii  index loop      62.3 ms   json.loads     146.0 ms
+n= 20000 ascii          index loop       2.7 ms   json.loads      34.7 ms
+n= 20000 one non-ascii  index loop     245.3 ms   json.loads     580.2 ms
+n= 40000 ascii          index loop       5.4 ms   json.loads      75.3 ms
+n= 40000 one non-ascii  index loop     975.8 ms   json.loads    2354.9 ms

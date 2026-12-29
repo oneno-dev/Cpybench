@@ -1,0 +1,23 @@
+import sys
+
+N = int(sys.argv[1])
+
+def make_adder(k):
+    def add(x):
+        return x + k
+    return add
+
+
+def compose(f, g):
+    return lambda x: f(g(x))
+
+
+def run(n):
+    t = 0
+    for i in range(n):
+        f = compose(make_adder(i % 10), make_adder(1))
+        t = (t + f(i)) % 1000000007
+    return t
+
+
+print(run(N))

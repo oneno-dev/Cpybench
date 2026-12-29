@@ -1,0 +1,9 @@
+{
+  "category": "algorithms",
+  "description": "Count N-queens solutions by backtracking",
+  "n": {
+    "test": 5,
+    "small": 6,
+    "default": 11
+  }
+}

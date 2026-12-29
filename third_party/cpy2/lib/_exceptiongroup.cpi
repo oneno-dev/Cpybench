@@ -1,0 +1,154 @@
+"""ExceptionGroup, BaseExceptionGroup and the run-time half of `except*`, loaded on first use."""
+
+
+class BaseExceptionGroup(BaseException):
+    __module__ = 'builtins'
+
+    def __new__(cls, message, exceptions):
+        if not isinstance(message, str):
+            raise TypeError('argument 1 must be str, not %s' % type(message).__name__)
+        if not isinstance(exceptions, (list, tuple)):
+            raise TypeError('second argument (exceptions) must be a sequence')
+        exceptions = tuple(exceptions)
+        if not exceptions:
+            raise ValueError('second argument (exceptions) must be a non-empty sequence')
+        for i, e in enumerate(exceptions):
+            if not isinstance(e, BaseException):
+                raise ValueError('Item %d of second argument (exceptions) is not an exception' % i)
+        if all(isinstance(e, Exception) for e in exceptions):
+            if cls is BaseExceptionGroup:
+                cls = ExceptionGroup
+        elif issubclass(cls, Exception):
+            raise TypeError('Cannot nest BaseExceptions in an ExceptionGroup')
+        self = BaseException.__new__(cls, message, exceptions)
+        self._message = message
+        self._exceptions = exceptions
+        return self
+
+    def __init__(self, *args):
+        pass
+
+    @property
+    def message(self):
+        return self._message
+
+    @property
+    def exceptions(self):
+        return self._exceptions
+
+    def __str__(self):
+        n = len(self._exceptions)
+        return '%s (%d sub-exception%s)' % (self._message, n, '' if n == 1 else 's')
+
+    def derive(self, excs):
+        return BaseExceptionGroup(self._message, excs)
+
+    def _matches(self, condition, exc):
+        if isinstance(condition, type) or isinstance(condition, tuple):
+            return isinstance(exc, condition)
+        return condition(exc)
+
+    def split(self, condition):
+        if self._matches(condition, self):
+            return self, None
+        yes, no = [], []
+        for e in self._exceptions:
+            if isinstance(e, BaseExceptionGroup):
+                a, b = e.split(condition)
+            elif self._matches(condition, e):
+                a, b = e, None
+            else:
+                a, b = None, e
+            if a is not None:
+                yes.append(a)
+            if b is not None:
+                no.append(b)
+        return self._subset(yes), self._subset(no)
+
+    def subgroup(self, condition):
+        return self.split(condition)[0]
+
+    def _subset(self, excs):
+        if not excs:
+            return None
+        group = self.derive(excs)
+        group.__traceback__ = self.__traceback__
+        group.__cause__ = self.__cause__
+        group.__context__ = self.__context__
+        return group
+
+
+class ExceptionGroup(BaseExceptionGroup, Exception):
+    __module__ = 'builtins'
+
+    def derive(self, excs):
+        return ExceptionGroup(self._message, excs)
+
+
+def _leaves(exc):
+    if isinstance(exc, BaseExceptionGroup):
+        for inner in exc.exceptions:
+            yield from _leaves(inner)
+    else:
+        yield exc
+
+
+class Star:
+    """One except* statement in progress. The parser emits the calls to match, raised and finish."""
+
+    def __init__(self, exc):
+        self.original = exc
+        self.rest = exc if isinstance(exc, BaseExceptionGroup) else None
+        self.naked = None if self.rest is not None else exc
+        self.matched = []  # (part, its __context__)
+        self.reraised = []
+        self.new = []
+
+    def match(self, types):
+        for t in types if isinstance(types, tuple) else (types,):
+            if not (isinstance(t, type) and issubclass(t, BaseException)):
+                raise TypeError('catching classes that do not inherit from BaseException is not allowed')
+            if issubclass(t, BaseExceptionGroup):
+                raise TypeError('catching ExceptionGroup with except* is not allowed. Use except instead.')
+        part = None
+        if self.naked is not None:
+            if isinstance(self.naked, types):
+                part = BaseExceptionGroup('', (self.naked,))
+                part.__traceback__ = self.naked.__traceback__
+                self.naked = None
+        elif self.rest is not None:
+            part, self.rest = self.rest.split(types)
+        if part is not None:
+            self.matched.append((part, part.__context__))
+        return part
+
+    def raised(self, exc):
+        for part, context in self.matched:
+            if exc is part:  # a bare `raise`: the part goes back where it was
+                exc.__context__ = context
+                self.reraised.append(exc)
+                return
+        self.new.append(exc)
+
+    def finish(self):
+        left = self.naked if self.naked is not None else self.rest
+        if self.reraised:  # what was re-raised and what never matched, in the shape of the original group
+            keep = set()
+            for part in self.reraised + ([left] if left is not None else []):
+                keep.update(id(e) for e in _leaves(part))
+            if isinstance(self.original, BaseExceptionGroup):
+                left = self.original.split(lambda e: not isinstance(e, BaseExceptionGroup) and id(e) in keep)[0]
+            else:
+                left = self.reraised[0]
+        if not self.new:
+            if left is not None:
+                context = left.__context__
+                try:
+                    raise left
+                finally:
+                    left.__context__ = context
+            return
+        errors = self.new + ([left] if left is not None else [])
+        if len(errors) == 1:
+            raise errors[0]
+        raise BaseExceptionGroup('', errors)

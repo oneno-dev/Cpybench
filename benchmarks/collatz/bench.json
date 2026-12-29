@@ -1,0 +1,9 @@
+{
+  "category": "loops",
+  "description": "Longest Collatz chain below n: while loops and branches",
+  "n": {
+    "test": 500,
+    "small": 3000,
+    "default": 100000
+  }
+}

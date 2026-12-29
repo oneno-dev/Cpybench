@@ -1,0 +1,9 @@
+{
+  "category": "calls",
+  "description": "Takeuchi function: nested calls with three arguments",
+  "n": {
+    "test": 12,
+    "small": 15,
+    "default": 24
+  }
+}

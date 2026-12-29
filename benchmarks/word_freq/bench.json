@@ -1,0 +1,9 @@
+{
+  "category": "hash",
+  "description": "Word frequencies: split text and use a string-keyed hash table",
+  "n": {
+    "test": 500,
+    "small": 5000,
+    "default": 500000
+  }
+}

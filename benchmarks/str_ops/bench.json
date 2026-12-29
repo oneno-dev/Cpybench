@@ -1,0 +1,9 @@
+{
+  "category": "strings",
+  "description": "Built-in string methods: upper, replace, split, find",
+  "n": {
+    "test": 20,
+    "small": 500,
+    "default": 20000
+  }
+}

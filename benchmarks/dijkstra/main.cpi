@@ -1,0 +1,69 @@
+import sys
+
+N = int(sys.argv[1])
+
+def push(heap, item):
+    heap.append(item)
+    i = len(heap) - 1
+    while i > 0:
+        p = (i - 1) // 2
+        if heap[p] <= item:
+            break
+        heap[i] = heap[p]
+        i = p
+    heap[i] = item
+
+
+def pop(heap):
+    top = heap[0]
+    last = heap.pop()
+    size = len(heap)
+    if size == 0:
+        return top
+    i = 0
+    while True:
+        c = 2 * i + 1
+        if c >= size:
+            break
+        if c + 1 < size and heap[c + 1] < heap[c]:
+            c += 1
+        if heap[c] >= last:
+            break
+        heap[i] = heap[c]
+        i = c
+    heap[i] = last
+    return top
+
+
+def run(n):
+    cells = n * n
+    x = 1
+    weight = []
+    for i in range(cells):
+        x = x * 48271 % 2147483647
+        weight.append(x % 100 + 1)
+    inf = 1000000000
+    dist = [inf] * cells
+    dist[0] = weight[0]
+    # one integer per heap entry: distance * cells + cell
+    heap = [weight[0] * cells]
+    while heap:
+        item = pop(heap)
+        d = item // cells
+        u = item % cells
+        if d > dist[u]:
+            continue
+        r = u // n
+        c = u % n
+        for v in (u - n if r > 0 else -1, u + n if r < n - 1 else -1,
+                  u - 1 if c > 0 else -1, u + 1 if c < n - 1 else -1):
+            if v >= 0:
+                nd = d + weight[v]
+                if nd < dist[v]:
+                    dist[v] = nd
+                    push(heap, nd * cells + v)
+    return dist[cells - 1], sum(dist)
+
+
+a, b = run(N)
+print(a, b)

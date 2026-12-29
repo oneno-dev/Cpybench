@@ -1,0 +1,60 @@
+"""Finding which language runtimes exist on this machine."""
+import os
+import shutil
+import subprocess
+
+
+def _expand(text, root):
+    return text.replace("{root}", root)
+
+
+def _probe(cmd):
+    try:
+        p = subprocess.run(cmd, capture_output=True, timeout=20, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return p
+
+
+def _first_line(p):
+    text = (p.stdout or p.stderr).decode("utf-8", errors="replace").strip()
+    return text.splitlines()[0] if text else "unknown"
+
+
+def detect(lang, root, overrides):
+    """Return a runtime record: available, command prefix, version or reason."""
+    info = {"id": lang["id"], "name": lang["name"], "ext": lang["ext"],
+            "verified": lang.get("verified", False), "available": False}
+    env = lang.get("env")
+    if lang["id"] in overrides:
+        candidates = [overrides[lang["id"]]]
+    elif env and os.environ.get(env):
+        candidates = [os.environ[env]]
+    else:
+        candidates = [_expand(c, root) for c in lang["exe"]]
+
+    reason = "not installed"
+    for cand in candidates:
+        exe = shutil.which(cand)
+        if exe is None:
+            continue
+        exe = os.path.abspath(exe)
+        version = _probe([exe] + lang["version"])
+        if version is None:
+            reason = f"{exe} did not answer the version query"
+            continue
+        line = _first_line(version)
+        if "expect_version" in lang:
+            text = (version.stdout + version.stderr).decode("utf-8", errors="replace")
+            if lang["expect_version"] not in text:
+                reason = f"{exe} is not {lang['expect_version']}"
+                continue
+        if "probe" in lang:
+            probe = _probe([exe] + lang["probe"])
+            if probe is None or probe.returncode != 0:
+                reason = f"{exe} does not support this mode"
+                continue
+        info.update(available=True, command=[exe] + lang.get("args", []), version=line)
+        return info
+    info["reason"] = reason
+    return info

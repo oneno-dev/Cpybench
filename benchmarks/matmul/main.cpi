@@ -1,0 +1,27 @@
+import sys
+
+N = int(sys.argv[1])
+
+def run(n):
+    a = [[(i + j) % 10 for j in range(n)] for i in range(n)]
+    b = [[(i * j) % 10 for j in range(n)] for i in range(n)]
+    c = [[0] * n for i in range(n)]
+    for i in range(n):
+        ai = a[i]
+        ci = c[i]
+        for j in range(n):
+            s = 0
+            for k in range(n):
+                s += ai[k] * b[k][j]
+            ci[j] = s
+    trace = 0
+    total = 0
+    for i in range(n):
+        trace += c[i][i]
+        for j in range(n):
+            total += c[i][j]
+    return trace, total
+
+
+t, s = run(N)
+print(t, s)

@@ -1,0 +1,15 @@
+{
+  "category": "stdlib",
+  "description": "Factorial of a large number, converted to a decimal string",
+  "n": {
+    "test": 50,
+    "small": 300,
+    "default": 1500
+  },
+  "skip": {
+    "lua": "Lua has no big integers",
+    "duktape": "Duktape has no BigInt",
+    "php": "PHP needs the gmp or bcmath extension",
+    "php-jit": "PHP needs the gmp or bcmath extension"
+  }
+}

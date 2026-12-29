@@ -1,0 +1,8 @@
+/build/
+/results/latest/
+/results/quick/
+/third_party/cpy2/bin/
+/third_party/cpy2/src/stdlib_data.c
+__pycache__/
+*.o
+data.txt

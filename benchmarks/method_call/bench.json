@@ -1,0 +1,9 @@
+{
+  "category": "oop",
+  "description": "Method calls and constant object creation",
+  "n": {
+    "test": 100,
+    "small": 3000,
+    "default": 300000
+  }
+}

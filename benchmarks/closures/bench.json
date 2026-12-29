@@ -1,0 +1,9 @@
+{
+  "category": "functional",
+  "description": "Create closures and call them at once",
+  "n": {
+    "test": 100,
+    "small": 3000,
+    "default": 300000
+  }
+}

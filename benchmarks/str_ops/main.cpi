@@ -1,0 +1,22 @@
+import sys
+
+N = int(sys.argv[1])
+
+def run(n):
+    text = "the quick brown fox jumps over the lazy dog " * n
+    out = []
+    for r in range(5):
+        up = text.upper()
+        rep = up.replace("THE", "A")
+        words = rep.split()
+        count = 0
+        pos = up.find("FOX")
+        while pos >= 0:
+            count += 1
+            pos = up.find("FOX", pos + 3)
+        out = [len(rep), len(words), count]
+    return out
+
+
+a, b, c = run(N)
+print(a, b, c)

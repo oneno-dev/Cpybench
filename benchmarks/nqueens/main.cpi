@@ -1,0 +1,17 @@
+import sys
+
+N = int(sys.argv[1])
+
+def solve(row, n, cols, d1, d2):
+    if row == n:
+        return 1
+    count = 0
+    for c in range(n):
+        if not (cols[c] or d1[row + c] or d2[row - c + n - 1]):
+            cols[c] = d1[row + c] = d2[row - c + n - 1] = True
+            count += solve(row + 1, n, cols, d1, d2)
+            cols[c] = d1[row + c] = d2[row - c + n - 1] = False
+    return count
+
+
+print(solve(0, N, [False] * N, [False] * (2 * N), [False] * (2 * N)))

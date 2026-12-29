@@ -1,0 +1,25 @@
+import sys
+
+N = int(sys.argv[1])
+
+import os
+
+
+def run(n):
+    with open("data.txt", "w") as f:
+        for i in range(n):
+            f.write(f"{i},{i % 100}\n")
+    total = 0
+    count = 0
+    with open("data.txt") as f:
+        for line in f:
+            a, b = line.split(",")
+            total += int(a) + int(b)
+            count += 1
+    size = os.path.getsize("data.txt")
+    os.remove("data.txt")
+    return count, total, size
+
+
+a, b, c = run(N)
+print(a, b, c)

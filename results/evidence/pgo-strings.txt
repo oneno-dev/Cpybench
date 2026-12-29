@@ -1,0 +1,23 @@
+# Best of 15 runs (ms), same machine
+## -O2
+upper      11.67
+replace     0.75
+split       8.78
+find        1.53
+## PGO, trained on the original bench/
+upper      19.07
+replace     1.17
+split       8.79
+find        1.50
+## PGO, bench/ with upper/replace/lower added
+upper       6.96
+replace     0.83
+split       8.82
+find        1.30
+## File added to bench/
+text = "the quick brown fox jumps over the lazy dog " * 5000
+total = 0
+for i in range(10):
+    up = text.upper()
+    total += len(up.replace("THE", "A")) + len(up.lower())
+print(total)

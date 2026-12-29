@@ -1,0 +1,9 @@
+{
+  "category": "arrays",
+  "description": "Multiply two n×n integer matrices",
+  "n": {
+    "test": 10,
+    "small": 30,
+    "default": 130
+  }
+}

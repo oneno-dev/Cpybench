@@ -1,0 +1,4 @@
+"""cpybench: a multi-language benchmark harness written in Cpy2."""
+__version__ = "0.1.0"
+SCHEMA = 1
+PROFILES = ["test", "small", "default"]

@@ -1,0 +1,9 @@
+{
+  "category": "arrays",
+  "description": "Quicksort written in the language itself",
+  "n": {
+    "test": 200,
+    "small": 2000,
+    "default": 100000
+  }
+}

@@ -1,0 +1,20 @@
+import time
+text = "the quick brown fox jumps over the lazy dog " * 20000
+up = text.upper()
+rep = up.replace("THE", "A")
+
+
+def find_all():
+    pos = up.find("FOX")
+    while pos >= 0:
+        pos = up.find("FOX", pos + 3)
+
+
+for name, f in (("upper", lambda: text.upper()), ("replace", lambda: up.replace("THE", "A")),
+                ("split", lambda: rep.split()), ("find", find_all)):
+    best = 1e9
+    for i in range(15):
+        t = time.perf_counter()
+        f()
+        best = min(best, time.perf_counter() - t)
+    print(f"{name:8} {best * 1000:7.2f}")

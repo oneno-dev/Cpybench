@@ -1,0 +1,349 @@
+# SPDX-License-Identifier: MIT
+"""Test suite for cpybench, run by Cpy2 itself: `make test`."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import traceback
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "harness"))
+
+from cb import PROFILES, compare, config, detect, report, runner, stats  # noqa: E402
+
+MEASURE = os.path.join(ROOT, "build", "measure")
+CPY2 = os.environ.get("CPY2") or os.path.join(ROOT, "third_party", "cpy2", "bin", "cpy2")
+TESTS = []
+
+
+def test(f):
+    TESTS.append(f)
+    return f
+
+
+def equal(got, want):
+    if got != want:
+        raise AssertionError(f"got {got!r}, want {want!r}")
+
+
+def close(got, want, tol=1e-9):
+    if abs(got - want) > tol:
+        raise AssertionError(f"got {got!r}, want {want!r}")
+
+
+def raises(kind, f, *args):
+    try:
+        f(*args)
+    except kind:
+        return
+    raise AssertionError(f"{kind.__name__} was not raised")
+
+
+# ---- statistics -----------------------------------------------------------
+
+@test
+def stats_basic():
+    equal(stats.median([3, 1, 2]), 2)
+    equal(stats.median([4, 1, 3, 2]), 2.5)
+    close(stats.mean([1, 2, 3, 6]), 3.0)
+    close(stats.stdev([2, 4, 4, 4, 5, 5, 7, 9]), 2.138089935299395)
+    equal(stats.stdev([5]), 0.0)
+    equal(stats.mad([1, 1, 2, 2, 4, 6, 9]), 1)
+    close(stats.geomean([1, 4]), 2.0)
+    raises(ValueError, stats.median, [])
+    raises(ValueError, stats.geomean, [1, 0])
+
+
+@test
+def stats_bootstrap():
+    values = [10.0, 11.0, 10.5, 9.8, 10.2, 30.0, 10.1]
+    lo, hi = stats.bootstrap_ci(values)
+    assert min(values) <= lo <= stats.median(values) <= hi <= max(values)
+    equal(stats.bootstrap_ci(values), (lo, hi))  # deterministic
+    equal(stats.bootstrap_ci([7.0]), (7.0, 7.0))
+
+
+@test
+def stats_summary_units():
+    s = stats.summarize([{"wall_ns": 2000000, "user_us": 1000, "sys_us": 500, "maxrss_kb": 2048}])
+    close(s["wall_ms"], 2.0)
+    close(s["cpu_ms"], 1.5)
+    close(s["rss_mb"], 2.0)
+
+
+# ---- measure helper -------------------------------------------------------
+
+def run(cmd, timeout=20):
+    return runner.measure_once(MEASURE, cmd, timeout, ROOT)
+
+
+@test
+def measure_success_and_output():
+    r = run(["sh", "-c", "echo out; echo err >&2"])
+    equal((r["exit"], r["signal"], r["timeout"]), (0, 0, False))
+    equal(r["stdout"], "out\n")
+    equal(r["stderr"], "err\n")
+    assert r["wall_ns"] > 0 and r["maxrss_kb"] > 0
+
+
+@test
+def measure_exit_status_and_signal():
+    equal(run(["sh", "-c", "exit 7"])["exit"], 7)
+    equal(run(["sh", "-c", "kill -TERM $$"])["signal"], 15)
+
+
+@test
+def measure_timeout_kills_the_process_group():
+    with tempfile.TemporaryDirectory() as tmp:
+        marker = os.path.join(tmp, "marker")
+        r = runner.measure_once(MEASURE, ["sh", "-c", f"(sleep 1; touch {marker}) & wait"], 0.2, tmp)
+        equal(r["timeout"], True)
+        assert r["wall_ns"] < 900_000_000, r["wall_ns"]
+        subprocess.run(["sleep", "1.3"])
+        assert not os.path.exists(marker), "a grandchild survived the timeout"
+
+
+@test
+def measure_wall_and_cpu_time_are_plausible():
+    r = run(["sleep", "0.3"])
+    assert 0.29e9 <= r["wall_ns"] < 1.5e9, r["wall_ns"]
+    assert r["user_us"] + r["sys_us"] < 100000, "sleeping should cost no CPU"
+    busy = run([CPY2, "-c", "i = 0\nwhile i < 3000000:\n    i += 1"])
+    assert busy["user_us"] + busy["sys_us"] > 20000, busy
+
+
+@test
+def measure_memory_follows_allocation():
+    small = run([CPY2, "-c", "pass"])
+    big = run([CPY2, "-c", "x = bytearray(100 * 1024 * 1024)\nfor i in range(0, len(x), 4096): x[i] = 1"])
+    grown = big["maxrss_kb"] - small["maxrss_kb"]
+    assert 90000 < grown < 130000, grown
+
+
+@test
+def measure_reports_exec_failure():
+    raises(runner.RunError, run, ["/no/such/program"])
+
+
+# ---- checking -------------------------------------------------------------
+
+def record(**kw):
+    base = {"timeout": False, "signal": 0, "exit": 0, "stdout": "1\n", "stderr": ""}
+    base.update(kw)
+    return base
+
+
+@test
+def classify_every_outcome():
+    equal(runner.classify(record(), "1")[0], "ok")
+    equal(runner.classify(record(stdout="1  \r\n\n"), "1")[0], "ok")
+    equal(runner.classify(record(stdout="2\n"), "1")[0], "mismatch")
+    equal(runner.classify(record(stdout=""), "1")[0], "mismatch")
+    equal(runner.classify(record(stdout=" 1\n"), "1")[0], "mismatch")
+    equal(runner.classify(record(exit=1), "1")[0], "error")
+    equal(runner.classify(record(signal=11), "1")[0], "error")
+    equal(runner.classify(record(timeout=True, signal=9), "1")[0], "timeout")
+
+
+# ---- configuration and the benchmark tree ---------------------------------
+
+@test
+def every_benchmark_is_complete():
+    conf = config.load_languages(ROOT)
+    benches = config.load_benchmarks(ROOT)
+    assert len(benches) >= 30, len(benches)
+    core = {l["ext"] for l in conf["languages"] if not l.get("partial")}
+    ids = {l["id"] for l in conf["languages"]}
+    for b in benches:
+        for ext in core:
+            have = os.path.isfile(os.path.join(b["dir"], "main." + ext))
+            assert have or ext in b["skip"], f"{b['name']}: no main.{ext} and no reason"
+        for key in b["skip"]:
+            assert key in core or key in ids, f"{b['name']}: unknown skip key {key}"
+        for profile in PROFILES:
+            assert os.path.isfile(config.expected_path(b, profile)), f"{b['name']}: expected/{profile}"
+        sizes = [b["n"][p] for p in PROFILES]
+        equal(sizes, sorted(sizes))
+
+
+@test
+def selection_by_glob():
+    items = [{"name": "fib"}, {"name": "file_io"}, {"name": "tak"}]
+    equal([i["name"] for i in config.select(items, "fi*", "name")], ["fib", "file_io"])
+    equal(len(config.select(items, None, "name")), 3)
+    raises(config.ConfigError, config.select, items, "fib,nope", "name")
+
+
+@test
+def detection_of_missing_and_wrong_runtimes():
+    lang = {"id": "x", "name": "X", "ext": "x", "exe": ["no-such-binary-zz"], "version": ["--version"]}
+    info = detect.detect(lang, ROOT, {})
+    equal((info["available"], info["reason"]), (False, "not installed"))
+    lang["exe"] = ["sh"]
+    lang["probe"] = ["-c", "exit 3"]
+    equal(detect.detect(lang, ROOT, {})["available"], False)
+    del lang["probe"]
+    lang["expect_version"] = "Lua 5.4"
+    equal(detect.detect(lang, ROOT, {})["available"], False)
+
+
+# ---- reports and regression comparison ------------------------------------
+
+def fake(wall, status="ok", profile="default"):
+    def entry(ms):
+        return {"status": "ok", "detail": "", "summary": {
+            "wall_ms": ms, "cpu_ms": ms, "rss_mb": 2.0, "wall_stdev_ms": 0.1, "wall_min_ms": ms,
+            "runs": 5, "wall_ci95_ms": [ms * 0.99, ms * 1.01]}}
+    cpy = entry(wall) if status == "ok" else {"status": status, "detail": "boom <x>"}
+    return {
+        "schema": 1, "created": "now", "profile": profile, "runs": 5, "warmup": 1, "timeout": 60, "baseline": "cpy2",
+        "environment": {"cpu_model": "c", "cpus": 1, "memory_gb": 1, "os": "o", "arch": "a"},
+        "languages": [{"id": "cpy2", "name": "Cpy2", "available": True},
+                      {"id": "other", "name": "Other|Lang", "available": True},
+                      {"id": "gone", "name": "Gone", "available": False, "reason": "not installed"}],
+        "benchmarks": [{"name": "b1", "category": "cat", "n": 1, "description": "d",
+                        "results": {"cpy2": cpy, "other": entry(50.0),
+                                    "gone": {"status": "unavailable", "detail": "x"}}}],
+    }
+
+
+@test
+def report_formats():
+    data = fake(100.0)
+    md = report.markdown(data)
+    assert "0.50×" in md, md
+    assert "Other\\|Lang" in md and "Gone: not installed" in md
+    csv = report.csv(data)
+    equal(len(csv.strip().split("\n")), 4)
+    page = report.html(fake(100.0, status="mismatch"))
+    assert "boom &lt;x&gt;" in page and "<x>" not in page
+
+
+@test
+def compare_flags_only_real_regressions():
+    old = fake(100.0)
+    equal(compare.compare(old, fake(103.0), "cpy2", 5)[1], [])
+    equal(compare.compare(old, fake(120.0), "cpy2", 5)[1], ["b1"])
+    equal(compare.compare(old, fake(50.0), "cpy2", 5)[1], [])
+    equal(compare.compare(old, fake(0, status="error"), "cpy2", 5)[1], ["b1"])
+    raises(ValueError, compare.compare, old, fake(100.0, profile="test"), "cpy2", 5)
+    raises(ValueError, compare.compare, old, old, "nobody", 5)
+
+
+# ---- command line, end to end ---------------------------------------------
+
+def cli(root, *args):
+    p = subprocess.run([CPY2, os.path.join(root, "harness", "cpybench.cpi")] + list(args),
+                       capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr
+
+
+def scratch_tree(tmp, programs, expected="42\n"):
+    """A minimal copy of the repository holding one made-up benchmark."""
+    shutil.copytree(os.path.join(ROOT, "harness"), os.path.join(tmp, "harness"))
+    shutil.copy(os.path.join(ROOT, "languages.json"), tmp)
+    os.makedirs(os.path.join(tmp, "build"))
+    shutil.copy2(MEASURE, os.path.join(tmp, "build", "measure"))
+    os.chmod(os.path.join(tmp, "build", "measure"), 0o755)
+    bench = os.path.join(tmp, "benchmarks", "demo")
+    os.makedirs(os.path.join(bench, "expected"))
+    with open(os.path.join(bench, "bench.json"), "w") as f:
+        f.write(json.dumps({"category": "c", "description": "d", "n": {"test": 1, "small": 1, "default": 1}}))
+    for profile in PROFILES:
+        with open(os.path.join(bench, "expected", profile + ".txt"), "w") as f:
+            f.write(expected)
+    for name, text in programs.items():
+        with open(os.path.join(bench, name), "w") as f:
+            f.write(text)
+
+
+def scratch_cli(programs, *args):
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch_tree(tmp, programs)
+        return cli(tmp, *(list(args) + ["--exe", "cpy2=" + CPY2]))
+
+
+@test
+def cli_accepts_correct_output():
+    rc, out = scratch_cli({"main.cpi": "print(42)\n"}, "verify", "--lang", "cpy2")
+    equal(rc, 0)
+    assert "1 ok, 0 failed" in out, out
+
+
+@test
+def cli_rejects_wrong_output_crash_and_timeout():
+    for body, word, extra in (("print(41)\n", "mismatch", []),
+                              ("raise ValueError('x')\n", "error", []),
+                              ("while True:\n    pass\n", "timeout", ["--timeout", "0.3"])):
+        rc, out = scratch_cli({"main.cpi": body}, "verify", "--lang", "cpy2", *extra)
+        equal(rc, 1)
+        assert f"FAIL demo cpy2: {word}" in out, out
+
+
+@test
+def cli_run_writes_reports_and_compare_reads_them():
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch_tree(tmp, {"main.cpi": "print(42)\n"})
+        out_dir = os.path.join(tmp, "out")
+        rc, out = cli(tmp, "run", "--lang", "cpy2", "--profile", "test", "--runs", "3", "--out", out_dir,
+                      "--exe", "cpy2=" + CPY2)
+        assert rc == 0, out
+        results = os.path.join(out_dir, "results.json")
+        text = config.read_text(results)
+        # Cpy2 indexes non-ASCII text in linear time, so reading a large non-ASCII file back is quadratic
+        assert text.isascii()
+        data = json.loads(text)
+        equal(len(data["benchmarks"][0]["results"]["cpy2"]["samples"]), 3)
+        for ext in ("md", "csv", "html"):
+            assert os.path.getsize(os.path.join(out_dir, "report." + ext)) > 0
+        rc, out = cli(tmp, "report", results, "--format", "csv")
+        equal(rc, 0)
+        assert "demo,c,1,cpy2,ok,3," in out, out
+        rc, out = cli(tmp, "compare", results, results)
+        equal(rc, 0)
+
+
+@test
+def cli_ab_catches_a_slower_build():
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch_tree(tmp, {"main.cpi": "print(42)\n"})
+        slow = os.path.join(tmp, "slow-cpy2")
+        with open(slow, "w") as f:
+            f.write(f'#!/bin/sh\n[ "$1" = --version ] || sleep 0.1\nexec "{CPY2}" "$@"\n')
+        os.chmod(slow, 0o755)
+        rc, out = cli(tmp, "ab", CPY2, slow, "--profile", "test", "--runs", "3")
+        equal(rc, 1)
+        assert "SLOWER" in out, out
+        rc, out = cli(tmp, "ab", slow, CPY2, "--profile", "test", "--runs", "3")
+        equal(rc, 0)
+        assert "faster" in out, out
+
+
+@test
+def cli_usage_errors_exit_2():
+    equal(cli(ROOT, "run", "--lang", "klingon")[0], 2)
+    equal(cli(ROOT, "run", "--bench", "nothing-matches")[0], 2)
+    equal(cli(ROOT, "run", "--runs", "0")[0], 2)
+    equal(cli(ROOT, "report", "/no/such/file.json")[0], 2)
+    equal(cli(ROOT, "verify", "--exe", "cpy2")[0], 2)
+    equal(cli(ROOT, "verify", "--exe", "cpy2=/no/such/cpy2")[0], 2)
+
+
+def main():
+    failed = 0
+    for f in TESTS:
+        try:
+            f()
+            print("ok  ", f.__name__)
+        except Exception:
+            failed += 1
+            print("FAIL", f.__name__)
+            traceback.print_exc()
+    print(f"{len(TESTS) - failed}/{len(TESTS)} tests passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

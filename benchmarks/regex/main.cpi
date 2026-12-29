@@ -1,0 +1,27 @@
+import sys
+
+N = int(sys.argv[1])
+
+import re
+
+
+def run(n):
+    pattern = re.compile(r"user(\d+)@host(\d+)\.com id=(\d+)")
+    lines = []
+    for i in range(n):
+        if i % 4 == 0:
+            lines.append("nothing to see on line " + str(i))
+        else:
+            lines.append(f"log: user{i % 97}@host{i % 13}.com id={i} status=ok")
+    hits = 0
+    total = 0
+    for line in lines:
+        m = pattern.search(line)
+        if m:
+            hits += 1
+            total += int(m.group(1)) + int(m.group(2)) + int(m.group(3))
+    return hits, total
+
+
+a, b = run(N)
+print(a, b)

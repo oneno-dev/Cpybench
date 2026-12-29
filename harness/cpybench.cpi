@@ -1,0 +1,270 @@
+# SPDX-License-Identifier: MIT
+"""cpybench command line. Run it through the ./cpybench script."""
+import argparse
+import datetime
+import json
+import os
+import sys
+
+from cb import PROFILES, SCHEMA, __version__, compare, config, detect, report, runner
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_TIMEOUT = 60.0
+
+
+def log(text):
+    print(text, file=sys.stderr, flush=True)
+
+
+def write_text(path, text):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def parse_overrides(pairs, languages):
+    known = {l["id"] for l in languages}
+    out = {}
+    for pair in pairs or []:
+        lid, sep, path = pair.partition("=")
+        if not sep or lid not in known or not path:
+            raise config.ConfigError(f"--exe wants ID=PATH with a known language id, got '{pair}'")
+        out[lid] = path
+    return out
+
+
+def setup(args):
+    conf = config.load_languages(ROOT)
+    langs = config.select(conf["languages"], getattr(args, "lang", None), "id")
+    base = next(l for l in conf["languages"] if l["id"] == conf["baseline"])
+    if base not in langs:
+        langs.insert(0, base)
+    overrides = parse_overrides(getattr(args, "exe", None), conf["languages"])
+    runtimes = {l["id"]: detect.detect(l, ROOT, overrides) for l in langs}
+    return conf, langs, runtimes
+
+
+def select_benchmarks(args):
+    benches = config.load_benchmarks(ROOT)
+    benches = config.select(benches, args.bench, "name")
+    return config.select(benches, args.category, "category")
+
+
+def measure_path():
+    path = os.path.join(ROOT, "build", "measure")
+    if not os.path.isfile(path):
+        raise config.ConfigError("build/measure is missing; run 'make' first")
+    return path
+
+
+def cmd_list(args):
+    for b in select_benchmarks(args):
+        print(f"{b['name']:<16} {b['category']:<10} {b['description']}")
+    return 0
+
+
+def cmd_langs(args):
+    conf, langs, runtimes = setup(args)
+    for lang in langs:
+        rt = runtimes[lang["id"]]
+        if rt["available"]:
+            note = "" if rt["verified"] else "  (adapter not verified)"
+            print(f"  yes  {rt['id']:<13} {rt['version']}{note}")
+        else:
+            print(f"  no   {rt['id']:<13} {rt['reason']}")
+    return 0
+
+
+def execute(args, runs, warmup, quiet_ok=False, prepared=None):
+    conf, langs, runtimes = prepared or setup(args)
+    base = conf["baseline"]
+    if not runtimes[base]["available"]:
+        raise config.ConfigError(f"baseline {base}: {runtimes[base]['reason']}; run 'make' first")
+    benches = select_benchmarks(args)
+    measure = measure_path()
+
+    def progress(name, lid, entry):
+        if entry["status"] == "ok":
+            if not quiet_ok:
+                log(f"  {name:<16} {lid:<13} {entry['summary']['wall_ms']:10.1f} ms")
+        else:
+            log(f"  {name:<16} {lid:<13} {entry['status'].upper()}: {entry['detail']}")
+
+    results = []
+    for i, bench in enumerate(benches):
+        log(f"[{i + 1}/{len(benches)}] {bench['name']} n={bench['n'][args.profile]}")
+        results.append(runner.run_benchmark(bench, langs, runtimes, args.profile, runs, warmup,
+                                            args.timeout, measure, progress))
+    return {
+        "schema": SCHEMA, "tool": f"cpybench {__version__}",
+        "created": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "profile": args.profile, "runs": runs, "warmup": warmup, "timeout": args.timeout,
+        "baseline": base, "environment": runner.environment(ROOT),
+        "languages": [runtimes[l["id"]] for l in langs], "benchmarks": results,
+    }
+
+
+def count_status(data):
+    counts = {}
+    for bench in data["benchmarks"]:
+        for entry in bench["results"].values():
+            counts[entry["status"]] = counts.get(entry["status"], 0) + 1
+    return counts
+
+
+def cmd_run(args):
+    if args.runs < 1 or args.warmup < 0:
+        raise config.ConfigError("--runs must be at least 1 and --warmup at least 0")
+    data = execute(args, args.runs, args.warmup)
+    out = args.out or os.path.join(ROOT, "results", "latest")
+    os.makedirs(out, exist_ok=True)
+    write_text(os.path.join(out, "results.json"), json.dumps(data, indent=1, sort_keys=True) + "\n")
+    for ext, render in report.FORMATS.items():
+        write_text(os.path.join(out, "report." + ext), render(data))
+    counts = count_status(data)
+    log(f"wrote {out}/results.json and report.{{md,csv,html}}")
+    log("status: " + ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))
+    return 1 if counts.get("mismatch", 0) or counts.get("error", 0) else 0
+
+
+def cmd_verify(args):
+    data = execute(args, 1, 0, quiet_ok=True)
+    counts = count_status(data)
+    bad = report.problems(data)
+    ran = [l["id"] for l in data["languages"] if l["available"]]
+    print(f"verify profile={args.profile}: {counts.get('ok', 0)} ok, {len(bad)} failed, "
+          f"{counts.get('skipped', 0)} skipped, {counts.get('unavailable', 0)} unavailable")
+    print("languages run: " + ", ".join(ran))
+    for name, lid, status, detail in bad:
+        print(f"  FAIL {name} {lid}: {status}: {detail}")
+    return 1 if bad or counts.get("ok", 0) == 0 else 0
+
+
+def cmd_ab(args):
+    """Measure two Cpy2 builds interleaved in one run, so machine drift cancels out."""
+    if args.runs < 1 or args.warmup < 0:
+        raise config.ConfigError("--runs must be at least 1 and --warmup at least 0")
+    conf = config.load_languages(ROOT)
+    base = next(l for l in conf["languages"] if l["id"] == conf["baseline"])
+    langs = [dict(base, id=side, name=f"Cpy2 ({side})") for side in ("old", "new")]
+    runtimes = {}
+    for lang, path in zip(langs, (args.old, args.new)):
+        rt = detect.detect(lang, ROOT, {lang["id"]: path})
+        if not rt["available"]:
+            raise config.ConfigError(f"{lang['id']}: cannot run {path}: {rt['reason']}")
+        runtimes[lang["id"]] = rt
+    data = execute(args, args.runs, args.warmup, quiet_ok=True,
+                   prepared=(dict(conf, baseline="old"), langs, runtimes))
+    text, regressions = compare.compare(data, data, "old", args.threshold, new_id="new")
+    print(text, end="")
+    if args.out:
+        os.makedirs(args.out, exist_ok=True)
+        write_text(os.path.join(args.out, "results.json"), json.dumps(data, indent=1, sort_keys=True) + "\n")
+        write_text(os.path.join(args.out, "compare.md"), text)
+    return 1 if regressions else 0
+
+
+def load_results(path):
+    data = config.read_json(path)
+    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
+        raise config.ConfigError(f"{path}: not a cpybench results file (schema {SCHEMA})")
+    return data
+
+
+def cmd_report(args):
+    text = report.FORMATS[args.format](load_results(args.results))
+    if args.output:
+        write_text(args.output, text)
+    else:
+        print(text, end="")
+    return 0
+
+
+def cmd_compare(args):
+    try:
+        text, regressions = compare.compare(load_results(args.old), load_results(args.new),
+                                            args.lang, args.threshold)
+    except ValueError as e:
+        raise config.ConfigError(str(e))
+    print(text, end="")
+    return 1 if regressions else 0
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="cpybench", description="Benchmark Cpy2 against other scripting languages.")
+    p.add_argument("--version", action="version", version=__version__)
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def filters(s):
+        s.add_argument("--bench", help="benchmark names, comma separated globs")
+        s.add_argument("--category", help="categories, comma separated globs")
+
+    def languages(s):
+        s.add_argument("--lang", help="language ids, comma separated globs (baseline is always kept)")
+        s.add_argument("--exe", action="append", metavar="ID=PATH", help="use this executable for a language")
+
+    def execution(s, profile):
+        filters(s)
+        languages(s)
+        s.add_argument("--profile", choices=PROFILES, default=profile, help="input size (default %(default)s)")
+        s.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT, help="seconds per run")
+
+    s = sub.add_parser("list", help="list benchmarks")
+    filters(s)
+    s.set_defaults(func=cmd_list)
+
+    s = sub.add_parser("langs", help="show which runtimes were found")
+    languages(s)
+    s.set_defaults(func=cmd_langs)
+
+    s = sub.add_parser("run", help="measure and write reports")
+    execution(s, "default")
+    s.add_argument("--runs", type=int, default=7)
+    s.add_argument("--warmup", type=int, default=1)
+    s.add_argument("--out", help="output directory (default results/latest)")
+    s.set_defaults(func=cmd_run)
+
+    s = sub.add_parser("verify", help="run once and check every output")
+    execution(s, "test")
+    s.set_defaults(func=cmd_verify)
+
+    s = sub.add_parser("report", help="render a results.json again")
+    s.add_argument("results")
+    s.add_argument("--format", choices=sorted(report.FORMATS), default="md")
+    s.add_argument("-o", "--output")
+    s.set_defaults(func=cmd_report)
+
+    s = sub.add_parser("ab", help="compare two Cpy2 builds, interleaved in one run")
+    s.add_argument("old", help="path to the reference cpy2")
+    s.add_argument("new", help="path to the cpy2 under test")
+    filters(s)
+    s.add_argument("--profile", choices=PROFILES, default="default")
+    s.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
+    s.add_argument("--runs", type=int, default=10)
+    s.add_argument("--warmup", type=int, default=1)
+    s.add_argument("--threshold", type=float, default=5.0, help="percent (default %(default)s)")
+    s.add_argument("--out", help="also save results.json and compare.md here")
+    s.set_defaults(func=cmd_ab)
+
+    s = sub.add_parser("compare", help="find regressions between two results.json files")
+    s.add_argument("old")
+    s.add_argument("new")
+    s.add_argument("--lang", default="cpy2")
+    s.add_argument("--threshold", type=float, default=5.0, help="percent (default %(default)s)")
+    s.set_defaults(func=cmd_compare)
+    return p
+
+
+def main():
+    args = parser().parse_args()
+    try:
+        return args.func(args)
+    except (config.ConfigError, runner.RunError, OSError) as e:
+        log(f"cpybench: {e}")
+        return 2
+    except KeyboardInterrupt:
+        log("cpybench: interrupted")
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,9 @@
+{
+  "category": "functional",
+  "description": "map/filter/sum with anonymous functions",
+  "n": {
+    "test": 2,
+    "small": 20,
+    "default": 1000
+  }
+}

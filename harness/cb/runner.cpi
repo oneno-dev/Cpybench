@@ -1,0 +1,148 @@
+"""Running benchmarks through the measure helper and checking their output."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+from cb import PROFILES, stats
+from cb.config import expected_path, read_text, source_for
+
+
+class RunError(Exception):
+    pass
+
+
+def normalize(text):
+    """Outputs are compared line by line, ignoring CR and trailing blanks."""
+    lines = [line.rstrip() for line in text.replace("\r\n", "\n").split("\n")]
+    while lines and lines[-1] == "":
+        lines.pop()
+    return "\n".join(lines)
+
+
+def measure_once(measure, cmd, timeout, cwd):
+    """Run cmd once. Returns the measure record plus stdout and stderr text."""
+    fd, result = tempfile.mkstemp(prefix="cpybench-", suffix=".json")
+    os.close(fd)
+    try:
+        p = subprocess.run([measure, "-t", str(timeout), "-o", result, "--"] + cmd,
+                           capture_output=True, cwd=cwd, stdin=subprocess.DEVNULL)
+        err = p.stderr.decode("utf-8", errors="replace")
+        if p.returncode != 0:
+            raise RunError(err.strip() or f"measure exited with {p.returncode}")
+        record = json.loads(read_text(result))
+        record["stdout"] = p.stdout.decode("utf-8", errors="replace")
+        record["stderr"] = err
+        return record
+    finally:
+        os.remove(result)
+
+
+def classify(record, expected):
+    """Return (status, detail) for one finished run."""
+    if record["timeout"]:
+        return "timeout", "time limit reached"
+    if record["signal"]:
+        return "error", f"killed by signal {record['signal']}"
+    if record["exit"] != 0:
+        tail = record["stderr"].strip().splitlines()[-3:]
+        return "error", f"exit {record['exit']}: " + " | ".join(tail)
+    got = normalize(record["stdout"])
+    if got != expected:
+        return "mismatch", f"expected {expected[:80]!r}, got {got[:80]!r}"
+    return "ok", ""
+
+
+def lang_allowed(lang, profile):
+    top = lang.get("max_profile")
+    if top is None:
+        return True
+    return PROFILES.index(profile) <= PROFILES.index(top)
+
+
+def _measure_all(results, active, expected, runs, warmup, timeout, measure, cwd):
+    for i in range(warmup + runs):
+        for lid, cmd in active:
+            entry = results[lid]
+            if entry["status"] != "ok":
+                continue
+            record = measure_once(measure, cmd, timeout, cwd)
+            status, detail = classify(record, expected)
+            if status != "ok":
+                entry["status"] = status
+                entry["detail"] = detail
+                entry["samples"] = []
+                continue
+            if i >= warmup:
+                del record["stdout"]
+                del record["stderr"]
+                entry["samples"].append(record)
+
+
+def run_benchmark(bench, langs, runtimes, profile, runs, warmup, timeout, measure, progress=None):
+    """Measure one benchmark in every language.
+
+    Runs are interleaved (round 1 of every language, then round 2, ...) so that slow
+    drift in machine speed affects all languages alike.
+    """
+    path = expected_path(bench, profile)
+    if not os.path.isfile(path):
+        raise RunError(f"{bench['name']}: missing {path}")
+    expected = normalize(read_text(path))
+    n = str(bench["n"][profile])
+
+    results = {}
+    active = []
+    for lang in langs:
+        lid = lang["id"]
+        rt = runtimes[lid]
+        source, why = source_for(bench, lang)
+        if not rt["available"]:
+            results[lid] = {"status": "unavailable", "detail": rt["reason"]}
+        elif source is None:
+            results[lid] = {"status": "skipped", "detail": why}
+        elif not lang_allowed(lang, profile):
+            results[lid] = {"status": "skipped", "detail": f"too slow for profile {profile}"}
+        else:
+            results[lid] = {"status": "ok", "detail": "", "samples": []}
+            active.append((lid, rt["command"] + [source, n]))
+
+    # every program runs in a throwaway directory, so file benchmarks leave no trace
+    with tempfile.TemporaryDirectory(prefix="cpybench-") as scratch:
+        _measure_all(results, active, expected, runs, warmup, timeout, measure, scratch)
+
+    for lid, _ in active:
+        entry = results[lid]
+        if entry["status"] == "ok":
+            entry["summary"] = stats.summarize(entry["samples"])
+        if progress is not None:
+            progress(bench["name"], lid, entry)
+
+    return {"name": bench["name"], "category": bench["category"], "n": bench["n"][profile],
+            "description": bench["description"], "results": results}
+
+
+def environment(root):
+    uname = os.uname()
+    env = {"os": f"{uname[0]} {uname[2]}", "arch": uname[4], "cpus": os.cpu_count(),
+           "cpu_model": "unknown", "memory_gb": None, "loadavg": None, "commit": None}
+    try:
+        for line in read_text("/proc/cpuinfo").splitlines():
+            if line.startswith(("model name", "Hardware")):
+                env["cpu_model"] = line.split(":", 1)[1].strip()
+                break
+        for line in read_text("/proc/meminfo").splitlines():
+            if line.startswith("MemTotal"):
+                env["memory_gb"] = round(int(line.split()[1]) / 1048576, 1)
+                break
+        env["loadavg"] = read_text("/proc/loadavg").split()[:3]
+    except OSError:
+        pass
+    try:
+        p = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], capture_output=True, text=True)
+        if p.returncode == 0:
+            env["commit"] = p.stdout.strip()
+    except OSError:
+        pass
+    return env

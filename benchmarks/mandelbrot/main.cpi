@@ -1,0 +1,27 @@
+import sys
+
+N = int(sys.argv[1])
+
+def mandel(n, limit):
+    inside = 0
+    total = 0
+    for y in range(n):
+        for x in range(n):
+            cr = 2.0 * x / n - 1.5
+            ci = 2.0 * y / n - 1.0
+            zr = 0.0
+            zi = 0.0
+            k = 0
+            while k < limit and zr * zr + zi * zi < 4.0:
+                t = zr * zr - zi * zi + cr
+                zi = 2.0 * zr * zi + ci
+                zr = t
+                k += 1
+            total += k
+            if k == limit:
+                inside += 1
+    return inside, total
+
+
+a, b = mandel(N, 60)
+print(a, b)

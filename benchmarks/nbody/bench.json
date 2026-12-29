@@ -1,0 +1,9 @@
+{
+  "category": "float",
+  "description": "N-body simulation of 5 bodies: field access and sqrt",
+  "n": {
+    "test": 100,
+    "small": 1000,
+    "default": 60000
+  }
+}

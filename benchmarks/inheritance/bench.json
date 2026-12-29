@@ -1,0 +1,9 @@
+{
+  "category": "oop",
+  "description": "Polymorphism and parent method calls through three levels",
+  "n": {
+    "test": 100,
+    "small": 3000,
+    "default": 500000
+  }
+}

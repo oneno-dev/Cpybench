@@ -1,0 +1,47 @@
+import sys
+
+N = int(sys.argv[1])
+
+import math
+
+
+def a(i, j):
+    ij = i + j
+    return 1.0 / (ij * (ij + 1) // 2 + i + 1)
+
+
+def mul_av(n, v):
+    out = [0.0] * n
+    for i in range(n):
+        s = 0.0
+        for j in range(n):
+            s += a(i, j) * v[j]
+        out[i] = s
+    return out
+
+
+def mul_atv(n, v):
+    out = [0.0] * n
+    for i in range(n):
+        s = 0.0
+        for j in range(n):
+            s += a(j, i) * v[j]
+        out[i] = s
+    return out
+
+
+def run(n):
+    u = [1.0] * n
+    v = u
+    for k in range(10):
+        v = mul_atv(n, mul_av(n, u))
+        u = mul_atv(n, mul_av(n, v))
+    vbv = 0.0
+    vv = 0.0
+    for i in range(n):
+        vbv += u[i] * v[i]
+        vv += v[i] * v[i]
+    return math.sqrt(vbv / vv)
+
+
+print(f"{run(N):.9f}")

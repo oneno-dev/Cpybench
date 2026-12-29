@@ -1,0 +1,85 @@
+"""Loading languages.json and the benchmarks/ tree."""
+import fnmatch
+import json
+import os
+
+from cb import PROFILES
+
+
+class ConfigError(Exception):
+    pass
+
+
+def read_text(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def read_json(path):
+    try:
+        return json.loads(read_text(path))
+    except ValueError as e:
+        raise ConfigError(f"{path}: {e}")
+
+
+def load_languages(root):
+    path = os.path.join(root, "languages.json")
+    data = read_json(path)
+    seen = set()
+    for lang in data["languages"]:
+        for key in ("id", "name", "ext", "exe", "version"):
+            if key not in lang:
+                raise ConfigError(f"{path}: language {lang.get('id', '?')} lacks '{key}'")
+        if lang["id"] in seen:
+            raise ConfigError(f"{path}: duplicate language id {lang['id']}")
+        seen.add(lang["id"])
+    if data["baseline"] not in seen:
+        raise ConfigError(f"{path}: baseline {data['baseline']} is not a language")
+    return data
+
+
+def load_benchmarks(root):
+    base = os.path.join(root, "benchmarks")
+    out = []
+    for name in sorted(os.listdir(base)):
+        folder = os.path.join(base, name)
+        meta_path = os.path.join(folder, "bench.json")
+        if not os.path.isfile(meta_path):
+            continue
+        meta = read_json(meta_path)
+        for key in ("category", "description", "n"):
+            if key not in meta:
+                raise ConfigError(f"{meta_path}: lacks '{key}'")
+        for profile in PROFILES:
+            if profile not in meta["n"]:
+                raise ConfigError(f"{meta_path}: n lacks profile '{profile}'")
+        meta["name"] = name
+        meta["dir"] = folder
+        meta.setdefault("skip", {})
+        out.append(meta)
+    return out
+
+
+def select(items, patterns, key):
+    """Keep items whose key matches any of the comma separated glob patterns."""
+    if not patterns:
+        return list(items)
+    pats = [p.strip() for p in patterns.split(",") if p.strip()]
+    for pat in pats:
+        if not any(fnmatch.fnmatch(item[key], pat) for item in items):
+            raise ConfigError(f"nothing matches '{pat}'")
+    return [i for i in items if any(fnmatch.fnmatch(i[key], p) for p in pats)]
+
+
+def source_for(bench, lang):
+    """Return (path, None) or (None, reason_it_is_skipped)."""
+    if lang["id"] in bench["skip"]:
+        return None, bench["skip"][lang["id"]]
+    path = os.path.join(bench["dir"], "main." + lang["ext"])
+    if os.path.isfile(path):
+        return path, None
+    return None, bench["skip"].get(lang["ext"], "no implementation")
+
+
+def expected_path(bench, profile):
+    return os.path.join(bench["dir"], "expected", profile + ".txt")

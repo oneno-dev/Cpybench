@@ -1,0 +1,16 @@
+import sys
+
+N = int(sys.argv[1])
+
+def run(rounds):
+    total = 0
+    data = list(range(1000))
+    for r in range(rounds):
+        squares = list(map(lambda x: x * x + r, data))
+        evens = list(filter(lambda x: x % 2 == 0, squares))
+        halves = [x // 2 for x in evens]
+        total = (total + sum(halves)) % 1000000007
+    return total
+
+
+print(run(N))

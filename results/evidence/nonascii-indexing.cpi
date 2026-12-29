@@ -1,0 +1,15 @@
+import time, json
+for n in (10000, 20000, 40000):
+    for label, ch in (("ascii", "x"), ("one non-ascii", "×")):
+        s = ch + "a" * (n - 1)
+        t = time.perf_counter()
+        c = 0
+        for i in range(len(s)):
+            if s[i] == "a":
+                c += 1
+        a = time.perf_counter() - t
+        doc = json.dumps([ch] + list(range(n // 5)), ensure_ascii=False)
+        t = time.perf_counter()
+        json.loads(doc)
+        b = time.perf_counter() - t
+        print(f"n={n:6} {label:14} index loop {a * 1000:9.1f} ms   json.loads {b * 1000:9.1f} ms")

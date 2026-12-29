@@ -1,0 +1,20 @@
+import sys
+
+N = int(sys.argv[1])
+
+def run(n):
+    s = ""
+    total = 0
+    parts = []
+    for i in range(n):
+        s += "ab"
+        if len(s) >= 200:
+            total += len(s)
+            s = ""
+        parts.append(str(i))
+    joined = ",".join(parts)
+    return total + len(s), len(joined), joined[-6:]
+
+
+a, b, c = run(N)
+print(a, b, c)
